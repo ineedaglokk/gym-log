@@ -5,15 +5,15 @@ Search here by keywords (grep); don't read the whole file.
 History before 2026-11-07: git log and README / ОПИСАНИЕ.md "Последние обновления".
 
 ## Open issues
-- 2026-11-10 (audit, from code reading, not reproduced in Telegram): if CloudStorage fails at start the app saves only to localStorage (`mode="local"`), and the next good start overwrites the local mirror with the cloud copy → that workout / program edit is lost. Plan: `docs/IMPROVEMENT_ROADMAP.md` P0-1.
-- 2026-11-10 (audit): a failed cloud write in `persist` is not retried and the error line scrolls out of view; a day record > 4000 chars is not stored even locally. Plan: P0-1…P0-3.
-- 2026-11-10 (audit): `collect()` drops unknown fields of a day record — fix (P0-5) before adding any new field.
+- 2026-12-24: v2 of the mini app and the bot was checked on made-up data with a fake Telegram cloud, not yet inside a real Telegram on a phone and not on the live KV.
 
 ## Risks & gotchas
-- After editing app.js / cat.js / progress.js, update its `?v=` in index.html (first 8 chars of `shasum`), or Telegram serves the cached file.
+- After editing any js/css of the mini app run `node tools/stamp.js` (rewrites `?v=` in index.html; `tests/stamp.test.js` fails if forgotten), or Telegram serves the cached file.
 - Telegram CloudStorage: 4096 chars per value (app stops at 4000), 1024 keys per user.
 - Bot KV on the Cloudflare free tier: ~1000 writes/day caps active bot users at a few hundred.
-- app.js is ~1850 lines (over the ~1000 limit): split by screen (log / program / year / bot sync) is a separate task; new pure logic goes to progress.js.
+- Mini app scripts are classic scripts in one global scope: load order in index.html matters (journey → data → store → …), and names must be unique across `js/*.js`.
+- `pushing` in `js/store.js` must be set before its async body can finish: an empty queue once left it stuck and no later write reached the cloud (caught before release, covered by `tests/store.test.js`).
+- A day may hold more sets than the program asks for now: `exRow` shows a cell for each recorded set, otherwise re-saving the day would cut them.
 - FORMA accounts and sync exist in code but the server is not deployed: until `API_URL` is set, data lives only on the device (IndexedDB) and a manual backup file is the only copy; Safari may clear a site's storage if it is not opened for a while and is not added to the Home Screen.
 - FORMA sync conflicts: a day edited on two devices is merged (a food item deleted on one of them can come back; steps / sleep / weight keep the merging device's value); for profile, program and settings the account's version wins, so an edit made offline on a stale device is dropped.
 - FORMA password hashing is PBKDF2 with 100,000 rounds: not checked against the CPU limit of the free Workers plan (`PBKDF2_ITER` lowers it).
@@ -22,6 +22,7 @@ History before 2026-11-07: git log and README / ОПИСАНИЕ.md "После�
 - Superset links are stored as the next exercise's id (`ln`); saveProg drops links whose pair is no longer adjacent, replaceEx re-points them to a new id.
 
 ## Done
+- 2026-12-24 — mini app v2 + quiet bot (branch `shlyopa-v2`): the look of the live version (every restyle was rejected and rolled back), workout queue instead of weekdays, «был в зале» check-in (`ci`), extra exercise for today (`ad`), failed cloud writes queued on the phone and merged, `app.js` split into `js/*`; bot writes only after 3/7/14/30 days away (or on program days) + Sunday summary, answers edit the message, no auto jokes and post-workout reports.
 - 2026-11-11 — FORMA (`forma/`): separate fitness web app, first full version — onboarding with calorie targets, Today (rings, week strip, trackers, timeline), gym (templates, program editor, workout log on shared progress.js, library, exercise card), food diary (321 foods + Open Food Facts search), 48 recipes, month calendar, stats with weekly conclusions, profile, backup/restore, PDF/text report, assistants' chat + Cloudflare Worker code (not deployed). 69 tests. Details: `forma/CLAUDE.md`.
 - 2026-11-11 — FORMA accounts: nickname + password typed once per device, journal kept in the account and synced between devices (offline-first, `js/core/sync.js`), server on Cloudflare D1 (`forma/server`, local stand-in `server/dev.js`); assistants now use the same sign-in instead of access codes. Not deployed.
 - 2026-11-07 — exercise card (repRecords frontier, chart, history), «Все упражнения» with removed ones (archive `gone`, exById falls back to it and to the catalog id), weekly hard sets per muscle (hardSets, weekOf), short bot report (≤3 highlights + next-time weights; rampShort) — app.js, progress.js, index.html, bot/worker.js, bot/lines.js, tests
@@ -29,6 +30,12 @@ History before 2026-11-07: git log and README / ОПИСАНИЕ.md "После�
 - 2026-11-07 — progress v2: noise band (−1 rep is not a drop), 12-rep cap for the rep↔weight formula, all sets on one weight shown as reps, month compared with the end of the previous month, "Просело" only two workouts in a row; progress math moved to progress.js with node tests — progress.js, app.js, tests/progress.test.js
 
 ## Bugs & fixes
+### [BUG] Records could be lost when the Telegram cloud failed (audit D1, D2, 2026-12-24)
+- Symptom: a workout typed while CloudStorage was down, or a failed write, disappeared after the next good start (found by reading code, never reported by a user).
+- Cause: the app fell back to a local copy that the next start overwrote with the cloud; failed writes were never retried; `collect()` rebuilt the day and dropped fields it did not know.
+- Fixed by: queue `tg-gym-pending-<uid>` in `js/store.js` (retried, merged per exercise by `GymJourney.mergeDay`), no editing until the journal is loaded, `collect()` keeps unknown fields, a one-time local snapshot `tg-gym-before-v2-<uid>`.
+- Prevention: `tests/store.test.js`, `tests/journey.test.js`.
+
 ### FORMA server deploy: D1 refused the token (2026-11-11)
 - Symptom: `Cloudflare refused to list D1 databases (HTTP 401)` / `{"code":10000,"message":"Authentication error"}` in `Deploy FORMA server`.
 - Cause: the repo secret `CLOUDFLARE_API_TOKEN` was made from the "Edit Cloudflare Workers" template for the bot: no D1, no Workers AI.

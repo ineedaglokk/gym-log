@@ -17,49 +17,49 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 
 ## Commands
 - Run locally: `python3 -m http.server 8000` in the root → http://localhost:8000 (local mode, localStorage; no cloud, no bot).
-- Tests (progress math): `node --test` (node built-in runner, no deps; `tests/progress.test.js`).
-- Syntax check: `node --check app.js && node --check progress.js && node --check cat.js && node --check --input-type=module < bot/worker.js`
+- Tests: `node --test` (node built-in runner, no deps; root `tests/` + FORMA's).
+- After any js/css edit: `node tools/stamp.js` (cache-busting `?v=` in index.html). Syntax: `for f in *.js js/*.js; do node --check $f; done`.
 - Local preview config: `.claude/launch.json` (gitignored): `gym-log` = python http.server on 8765, `forma-api` = FORMA's local server on 8787. No linter.
 
 ## Structure
-- `index.html` — markup + all CSS (style ends ~line 465); loads `cat.js`, `progress.js`, `app.js`, each with `?v=…`.
-- `progress.js` — pure progress math (`window.GymProgress`, also `require`-able): `cmpSets`, `judge`, `periodTrend`, `levelUp`, `rampTip`.
-- `app.js` — the rest of the app in one IIFE: storage (`persist`, `cs`), views (`renderLog`, `renderProgEditor`, `renderYear`, `renderProgress`), library, bot sync (`syncRemind`, `sendReport`), boot at the end.
+- `index.html` — markup only; `css/app.css` — styles. Classic scripts, one global scope, load order matters.
+- `progress.js` — pure progress math (`window.GymProgress`): `cmpSets`, `judge`, `periodTrend`, `levelUp`, `rampTip`. `js/journey.js` — pure: visits, weeks, whose turn (`nextWorkout`), `mergeDay`.
+- `js/data.js` library + program pack/clean + state `S`; `js/store.js` cloud, pending queue, `persist`; `js/records.js` last results; `js/day.js` day model, `collect`, check-in; `js/log.js` the workout screen (old look); `js/program.js`; `js/library.js` sheets; `js/progress-view.js`; `js/bot.js` sync; `js/boot.js` start.
+- `tools/stamp.js`, `tools/make-fixture.js` (made-up old journal for tests in `tests/fixtures/`).
 - `cat.js` — `window.CAT`: 11 muscle groups, equipment, 1045 exercises (fitpush.ru slugs, photo flag), `m` = old seto names → new ids.
 - `img/` — 277 exercise photos `<Name>_0.jpg` (Free Exercise DB).
 - `bot/worker.js` — routes `/tg` (webhook, secret = sha256("shlepa-hook:"+token)[:48]), `/sync`, `/workout` (both verify Telegram initData HMAC, max age 7 days), `scheduled` → `tick()`.
-- `bot/lines.js` — all bot phrases (REMIND, FUN, ANSWER, AFTER, …); safe to extend.
+- `bot/lines.js` — bot phrases (AWAY, PLAN, TOMORROW, FUN); safe to extend.
 - `docs/analysis-2026-11.md` — progress-logic flaws, competitors, science, planned design (progress v2, drop sets, supersets).
 - `docs/PROJECT_AUDIT.md`, `docs/FEATURE_GAP_ANALYSIS.md`, `docs/IMPROVEMENT_ROADMAP.md` — audit of 2026-11-10: data-loss paths, gap vs ONLYFITS reference, P0–P3 plan (nothing implemented yet).
 - `forma/` — FORMA, a separate full fitness web app (workouts + food + recipes + stats + assistants). Own `forma/CLAUDE.md`: read it before touching anything there. It copies `cat.js`, `progress.js`, `img/` (keep copies in sync). `node --test` in the root also runs its tests.
 - `README.md` — full feature/progress-logic description (RU). `ОПИСАНИЕ.md` — short RU summary, local only (not in repo).
 
 ## Data
-- CloudStorage keys: `program` (user program; exercise options at [11] `{l,d,p}` = superset link, drops, replaced exercise), `remind` (bot settings, `v:2`), `gone` (exercises that left the program, packed, for their cards), `w_YYYY-MM-DD` (one workout: `{date,bw,wk,ex:{<exId>:{w,r,wu,dr,nt}},sk,sb,xd,ss}`). App refuses values >4000 chars.
-- localStorage: `tg-gym-log-v1`, `tg-gym-prog-v1`, `tg-gym-remind-sync`.
-- Bot KV: `user:<telegramId>` → settings (on, fun, hour, tz, days), mood/sick state, pending report `rep`, seen phrases.
+- CloudStorage keys: `program` (user program; exercise options at [11] `{l,d,p}` = superset link, drops, replaced exercise), `remind` (bot settings, `v:2`), `gone` (exercises that left the program, packed, for their cards), `w_YYYY-MM-DD` (one workout: `{date,bw,wk,ex:{<exId>:{w,r,wu,dr,nt}},sk,sb,xd,ss,ad,ci}`; `ad` = extra exercises that day, `ci` = was in the gym without sets). App refuses values >4000 chars.
+- localStorage: `tg-gym-log-v1`, `tg-gym-prog-v1`, `tg-gym-remind-sync`, `tg-gym-owner`, `tg-gym-pending-<uid>` (writes the cloud has not taken), `tg-gym-before-v2-<uid>` (one-time snapshot).
+- Bot KV: `user:<telegramId>` → settings, `mode` rare/days, `next`, `lastW`, `wr` (two weeks), `visits` (marked in the chat, not yet in the app); fields listed at the top of `bot/worker.js`.
 - Bot only receives reminder settings and today's best-set comparison, never the full journal.
 
 ## Project rules
-- After editing `app.js`, `progress.js` or `cat.js`, update its `?v=` in `index.html` = first 8 chars of `shasum <file>` (sha1). Otherwise Telegram serves the cached old file.
-- Hardcoded URLs: `BOT_API` in `app.js`; `APP_URL`/`APP_ORIGIN` in `bot/worker.js` (CORS allows only the Pages origin). Change both together if hosting moves.
+- Hardcoded URLs: `BOT_API` in `js/data.js`; `APP_URL`/`APP_ORIGIN` in `bot/worker.js` (CORS allows only the Pages origin). Change both together if hosting moves.
 - Workout records are keyed by program exercise id, not name — never change ids on rename/replace (history depends on it).
 - Push to `main` = prod deploy (app always, bot if `bot/**` changed). Only on explicit go.
 - Owner, 2026-11-11: Шлёпа (mini app + bot) must keep working while FORMA is built. FORMA changes stay inside `forma/` and its own workflow; never touch root app files, `bot/**`, the `shlepa-bot` worker or its KV.
 - Photos: Free Exercise DB, license unknown (likely Bodybuilding.com). Don't add more without checking.
 
 ## Decisions (why)
+- Look: owner rejected (2026-12-24) every visual change of v2 and had the look of the live version put back 1:1 (`css/app.css` = its old `<style>`, cards built as before). Do not restyle or draw variants unasked; no cat pictures in the app.
+- Owner, 2026-12-24: keep it MINIMAL — a set table instead of Excel plus clear reports, no heap of features. No home screen, levels, rewards.
+- Bot writes rarely: days away (3/7/14/30) and a Sunday summary; no auto jokes, no post-workout reports (they annoyed the owner).
 - Rejected by the user (2026-11-07), don't re-propose: rest timer, one-tap sets, live record toast, home-screen shortcut, workout summary/stories, plate calculator.
 - Bot messages stay short (head + ≤3 highlights + next time); details live in the app.
 - No server for the app — CloudStorage keeps each user's data in their own Telegram account, free hosting on Pages.
 - Bot on Cloudflare Workers free tier, not Railway — cron + KV for free.
 
 ## Current status
-- Done: live and working (last deploy 2026-11-08: exercise card, weekly sets, short bot report). Both live URLs answer.
-- In progress: the owner chose to build a separate app instead of growing the mini app — FORMA in `forma/` (live since 2026-11-11 at /gym-log/forma/ with its server forma-api on Cloudflare; status in `forma/CLAUDE.md`). The mini app and bot are untouched; the audit plan in `docs/IMPROVEMENT_ROADMAP.md` is on hold.
-- Git: folder connected to `origin` = `ineedaglokk/gym-log` (2026-11-07). FORMA committed and pushed to `main` (21a0f1a, 2026-11-11); work branch `forma-app`. Not committed on purpose: audit docs in `docs/` (public repo), `AGENTS.md`, `ОПИСАНИЕ.md` (local only).
-- Done 2026-11-07: progress v2 (noise band, 12-rep cap, month vs previous month, "Просело" only twice in a row) — live (commit b90fd56).
-- Done 2026-11-07: drop sets, supersets, replace with history choice + today's substitute, no «просело» after superset change / 2-week break — live (commit 36c145e).
-- Done 2026-11-07: exercise card (records by reps, chart, history), «Все упражнения» incl. removed (archive key `gone`), weekly sets per muscle, short bot report — live (pushed 2026-11-08).
-- Next step: FORMA — owner's review on the phone, then fixes (see `forma/CLAUDE.md`). Mini app: none set (effort tap from docs/analysis-2026-11.md is still open).
-- Open issues: records saved while the cloud is down or a cloud write fails can be lost on the next start (audit D1–D2); `app.js` ~1780 lines (split by screen = separate task); KV free tier caps bot users. Details in DEVLOG.
+- Live since 2026-12-24: v2 of the mini app + bot (new storage with a pending queue, workout queue, check-in, extra exercise, quiet bot) in the OLD look; FORMA at /gym-log/forma/ (status in `forma/CLAUDE.md`).
+- Tested with `node --test` and a fake Telegram cloud on made-up old records. Backups (local only): `backups/2026-12-24-before-v2/` (previous live version), `backups/2026-12-24-v2-look/` (rejected look).
+- Next step: owner checks it on a real phone. Rollback: `git revert` of the v2 commit and push.
+- Not committed on purpose: audit docs in `docs/` (public repo), `AGENTS.md`, `ОПИСАНИЕ.md`, `.impeccable/`.
+- Open issues: see DEVLOG; KV free tier caps bot users.

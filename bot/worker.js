@@ -19,7 +19,7 @@
      news — the last message to everyone he got. */
 
 import * as L from "./lines.js";
-import { onPhotoMessage, onPhotoButton, photoAsk, photoResults, askRows } from "./photos.js";
+import { onPhotoMessage, onPhotoButton, photoAsk, photoResults, askRows, HOME, CLOSE } from "./photos.js";
 
 const APP_URL = "https://ineedaglokk.github.io/gym-log/";
 const APP_ORIGIN = "https://ineedaglokk.github.io";
@@ -56,6 +56,7 @@ const kb = (...rows) => ({ inline_keyboard: rows });
 const cb = (text, k, day) => ({ text, callback_data: "n:" + k + ":" + day });
 const nudgeKb = day => kb([appBtn("Открыть табличку")], [cb("Уже был", "was", day), cb("Завтра", "tmrw", day)], [cb("Не трогай неделю", "week", day)]);
 const openKb = () => kb([appBtn("Открыть табличку")]);
+const homeKb = () => kb([appBtn("Открыть табличку")], [{ text: "Фото прогресса", callback_data: "p:menu" }], [{ text: "Итог недели", callback_data: "m:week" }], [CLOSE]);
 
 async function hex(buf) { return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join(""); }
 async function hookSecret(env) {
@@ -94,8 +95,9 @@ function visitText(u, date, fresh) {
 }
 
 /* ---------- messages from users ---------- */
+const HOME_TEXT = "Главное меню. Можно ничего не нажимать: фото просто отправь в чат, а про тренировку напиши «был».";
 const HELP = "О тренировках пишу редко: если тебя долго нет в зале, и по воскресеньям с итогом недели. О фото напоминаю каждый день, поменять можно в /photo.\n\n" +
-  "Можешь написать мне:\n«был» — засчитаю тренировку без записи\nфото — соберу до/после и видео, как ты меняешься\n/photo — как отправить фото и что к чему\n/week — что за неделю\n/fun — прикол\n\n" +
+  "Можешь написать мне:\n«был» — засчитаю тренировку без записи\nфото — соберу до/после и видео, как ты меняешься\n/photo — твои фото, как снимать и что к чему\n/menu — главное меню\n/week — что за неделю\n/fun — прикол\n\n" +
   "Как часто писать о тренировках — в приложении, вкладка «Программа».";
 async function onUpdate(update, env) {
   if (update.callback_query) return onAnswer(update.callback_query, env);
@@ -106,14 +108,16 @@ async function onUpdate(update, env) {
   if (!known.id) known.news = L.NEWS.id;   /* a newcomer gets the explanation with the first reminder */
   const u = Object.assign(known, { id: msg.from.id, started: true, blocked: false });
   if (msg.from.first_name) u.name = msg.from.first_name;
-  const say = (t, markup) => tg(env, "sendMessage", { chat_id: msg.chat.id, text: t, reply_markup: markup || openKb() });
+  const say = (t, markup) => tg(env, "sendMessage", { chat_id: msg.chat.id, text: t, reply_markup: markup || kb([appBtn("Открыть табличку")], [{ text: "Меню", callback_data: "m:home" }]) });
   const today = localDay(u, Date.now());
   if (await onPhotoMessage(msg, u, env, today, localDay, say)) { /* answered there */ }
   else if (low.startsWith("/start")) {
     await say(`Привет${u.name ? ", " + u.name : ""}! Я Шлёпа 😼\n\n` +
-      "Веду твою табличку тренировок: вписываешь вес и повторы, я помню, что было в прошлый раз и что дальше по очереди.\n\n" + HELP);
+      "Веду твою табличку тренировок: вписываешь вес и повторы, я помню, что было в прошлый раз и что дальше по очереди.\n\n" + HELP, homeKb());
+  } else if (/^\/menu\b/.test(low) || low === "меню") {
+    await say(HOME_TEXT, homeKb());
   } else if (/^\/week\b/.test(low)) {
-    await say(digest(u, today) || "На этой неделе пока пусто." + nextLine(u, "\n\nДальше по очереди"));
+    await say(weekText(u, today));
   } else if (/^\/fun\b/.test(low) || /прикол|шутк|скучн|анекдот/.test(low)) {
     await say(pickFor(u, "fun", L.FUN).replace("{n}", u.name ? u.name + ", " : ""));
   } else if (/(^|\s)(был|была|сходил|сходила|потренил|позанимал(ся|ась)|тренировал(ся|ась))([\s.,!)]|$)/.test(low) && !/(^|\s)не(\s|$)/.test(low)) {
@@ -126,16 +130,43 @@ async function onUpdate(update, env) {
 /* ---------- answers to the buttons ---------- */
 /* buttons of the messages sent before this version keep working */
 const OLD = { go: "open", better: "open", sick: "week", still: "week", work: "tmrw", tired: "tmrw", tmrw: "tmrw" };
+/* the menus: one message that changes from screen to screen */
+const weekText = (u, day) => digest(u, day) || "На этой неделе пока пусто." + nextLine(u, "\n\nДальше по очереди");
+async function onMenu(q, env, id) {
+  const known = await getUser(env, id), before = JSON.stringify(known);
+  const u = Object.assign(known, { id, started: true, blocked: false }), k = q.data;
+  let a = null, toast = "Не получилось, попробуй ещё раз.";
+  try {
+    if (k === "m:close") { await dismiss(q, env); toast = ""; }
+    else {
+      a = k === "m:home" ? { text: HOME_TEXT, kb: homeKb() } : k === "m:week" ? { text: weekText(u, localDay(u, Date.now())), kb: kb([HOME, CLOSE]) } : await onPhotoButton(k, u, env);
+      if (!a || !q.message || (await show(q, a, env))) toast = "";
+      else if (a.photo) toast = "Telegram не показал это фото.";
+    }
+  } catch (e) { console.log("menu failed", k, e); }
+  await tg(env, "answerCallbackQuery", { callback_query_id: q.id, ...(toast ? { text: toast } : {}) });
+  if (JSON.stringify(u) !== before) await putUser(env, u);
+}
+/* a text can become a photo, but not the other way round: then a new message replaces the old one */
+async function show(q, a, env) {
+  const chat_id = q.message.chat.id, message_id = q.message.message_id, reply_markup = a.kb, was = !!(q.message.photo && q.message.photo.length);
+  let r;
+  if (a.photo) r = await tg(env, "editMessageMedia", { chat_id, message_id, media: { type: "photo", media: a.photo, caption: a.caption }, reply_markup });
+  else if (a.caption) r = await tg(env, "editMessageCaption", { chat_id, message_id, caption: a.caption, reply_markup });
+  else if (!was) r = await tg(env, "editMessageText", { chat_id, message_id, text: a.text, reply_markup });
+  else { r = await tg(env, "sendMessage", { chat_id, text: a.text, reply_markup }); if (r.ok) await dismiss(q, env); }
+  return r.ok || /not modified/.test(r.description || "");
+}
+/* removes a menu; one older than two days cannot be deleted, so it only loses the buttons */
+async function dismiss(q, env) {
+  if (!q.message) return;
+  const at = { chat_id: q.message.chat.id, message_id: q.message.message_id };
+  if (!(await tg(env, "deleteMessage", at)).ok) await tg(env, "editMessageReplyMarkup", at);
+}
 async function onAnswer(q, env) {
+  if (q.from && /^[pm]:/.test(q.data || "")) return onMenu(q, env, q.from.id);
   const m = /^(a|n):([a-z]+):(\d{4}-\d{2}-\d{2})$/.exec(q.data || ""), id = q.from && q.from.id;
   await tg(env, "answerCallbackQuery", { callback_query_id: q.id });
-  if (id && /^p:/.test(q.data || "")) {
-    const u = Object.assign(await getUser(env, id), { id, started: true, blocked: false });
-    const a = await onPhotoButton(q.data, u, env);
-    if (a && q.message) await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: a.text, reply_markup: a.kb });
-    if (a) await putUser(env, u);
-    return;
-  }
   if (!m || !id) return;
   const k = m[1] === "a" ? OLD[m[2]] : m[2], d = m[3];
   const u = Object.assign(await getUser(env, id), { id, started: true, blocked: false });

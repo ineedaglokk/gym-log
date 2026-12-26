@@ -20,7 +20,7 @@ function world(user) {
   const kv = new Map(user ? [["user:7", JSON.stringify({ news: NEWS.id, ...user })]] : []), sent = [], objects = new Map(), gone = new Set();
   const env = { BOT_TOKEN: TOKEN, KV: { get: async k => (kv.has(k) ? JSON.parse(kv.get(k)) : null), put: async (k, v) => { kv.set(k, v); },
     list: async () => ({ keys: [...kv.keys()].map(name => ({ name })), list_complete: true }) } };
-  const w = { env, sent, gone, fail: 0, alarm: null, user: () => JSON.parse(kv.get("user:7")) };
+  const w = { env, sent, gone, bad: null, fail: 0, alarm: null, user: () => JSON.parse(kv.get("user:7")) };
   env.ALBUM = { idFromName: x => x, get: id => {
     if (!objects.has(id)) {
       const db = new DatabaseSync(":memory:");
@@ -34,6 +34,7 @@ function world(user) {
     const m = url.split("/").pop(), ok = x => Response.json({ ok: true, result: x || {} });
     if (url.includes("/file/")) return new Response(JPG);
     if (m === "getFile") { const f = JSON.parse(o.body).file_id; return gone.has(f) ? Response.json({ ok: false, error_code: 400 }) : ok({ file_path: "p/" + f }); }
+    if (w.bad === m) return Response.json({ ok: false, error_code: 400, description: "bad" });
     if (typeof o.body === "string") { sent.push({ m, ...JSON.parse(o.body) }); return ok(); }
     const f = await new Response(o.body, { headers: o.headers }).formData();
     if (w.fail-- > 0) return Response.json({ ok: false, error_code: 502 });
@@ -41,10 +42,10 @@ function world(user) {
     return ok();
   };
   const secret = crypto.createHash("sha256").update("shlepa-hook:" + TOKEN).digest("hex").slice(0, 48);
-  w.hook = async update => { let p; await worker.fetch(new Request("https://x/tg", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": secret }, body: JSON.stringify(update) }), env, { waitUntil: x => { p = x; } }); await p; return sent[sent.length - 1]; };
+  w.hook = async update => { let p; await worker.fetch(new Request("https://x/tg", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": secret }, body: JSON.stringify(update) }), env, { waitUntil: x => { p = x; } }); await p; return sent.filter(s => s.m !== "answerCallbackQuery").pop(); };
   w.msg = o => w.hook({ message: { date: Math.floor(Date.now() / 1000), chat: { id: 7, type: "private" }, from: { id: 7 }, ...o } });
   w.photo = (day, o) => w.msg({ photo: [{ file_id: "s", width: 90, height: 120 }, { file_id: "f" + day, width: 960, height: 1280 }], ...(day ? { forward_origin: { date: at(day, 12) / 1000 } } : {}), ...o });
-  w.press = data => w.hook({ callback_query: { id: "1", from: { id: 7 }, data, message: { message_id: 5, chat: { id: 7 } } } });
+  w.press = (data, photo) => w.hook({ callback_query: { id: "1", from: { id: 7 }, data, message: { message_id: 5, chat: { id: 7 }, ...(photo ? { photo: [{}] } : {}) } } });
   return w;
 }
 const today = new Date().toISOString().slice(0, 10);
@@ -93,7 +94,7 @@ test("reminders: daily by default, the last day of a month, off, none after a ph
     return { out, sent: w.sent }; };
   const d = await days({ started: true }, "2026-12-28", 5);
   assert.equal(d.out.length, 5); assert.match(d.sent[0].text, /^📸 Фото прогресса/); assert.doesNotMatch(d.sent[1].text, /прогресса/);
-  for (const s of d.sent) { assert.match(s.text, /Отправь его прямо сюда, я жду\.$/); assert.deepEqual(s.reply_markup.inline_keyboard.flat().map(b => b.text), ["Как это работает", "Писать раз в месяц", "Не напоминать"]); }
+  for (const s of d.sent) { assert.match(s.text, /Отправь его прямо сюда, я жду\.$/); assert.deepEqual(s.reply_markup.inline_keyboard.flat().map(b => b.text), ["Меню фото", "Не напоминать"]); }
   assert.deepEqual((await days({ ph: { mode: "month", n: 1, first: "2026-10-01", res: "2027-01" } }, "2026-12-28", 10)).out, ["12-31"]);
   assert.deepEqual((await days({ ph: { mode: "off" } }, "2026-12-28", 5)).out, []);
   assert.deepEqual((await days({ on: false }, "2026-12-28", 5)).out, []);   /* «Молчать» in the app */
@@ -101,7 +102,7 @@ test("reminders: daily by default, the last day of a month, off, none after a ph
 });
 test("one message a day: joined to the training one and to the Sunday summary", () => {
   const u = { id: 7, on: true, hour: 18, tz: 0, lastW: "2026-12-20", next: { w: "Низ" }, ph: { hi: 1 } };
-  const m = compose(u, at("2026-12-23", 18)); assert.match(m.text, /Низ[\s\S]*\n\n\S/); assert.equal(m.kb.inline_keyboard.length, 5);
+  const m = compose(u, at("2026-12-23", 18)); assert.match(m.text, /Низ[\s\S]*\n\n\S/); assert.equal(m.kb.inline_keyboard.length, 4);
   const s = { ...u, lastW: "2026-12-26", wr: { "2026-12-26": { n: 3 } } };
   assert.equal(compose(s, at("2026-12-27", 18)), null); assert.match(compose(s, at("2026-12-27", 19)).text, /^Неделя: 1/);
 });
@@ -146,6 +147,26 @@ test("the answer to a photo says what is next and when", () => {
 });
 test("/photo and the button explain how", async () => {
   const w = world({ id: 7 });
-  assert.match((await w.msg({ text: "/photo" })).text, /нажми скрепку[\s\S]*жду первое[\s\S]*каждый день/);
+  assert.match((await w.msg({ text: "/photo" })).text, /нажми скрепку[\s\S]*жду первое/);
   const a = await w.press("p:how"); assert.equal(a.m, "editMessageText"); assert.match(a.text, /нажми скрепку/);
+});
+const texts = a => a.reply_markup.inline_keyboard.flat().map(b => b.text);
+test("menus: every screen has a way back or out; closing deletes, an old message only loses its buttons", async () => {
+  const w = world({ id: 7 }); await w.photo("2026-12-01"); await w.photo("2026-12-05");
+  for (const p of ["p:menu", "p:how", "p:freq", "p:mode-month", "p:now", "m:home", "m:week"]) { const a = await w.press(p); assert.equal(a.m, "editMessageText"); assert.ok(texts(a).includes("Закрыть"), p); assert.ok(p === "m:home" || texts(a).some(t => t.startsWith("«")), p); }
+  assert.equal(w.user().ph.mode, "month"); assert.ok(texts(await w.press("p:freq")).includes("✓ Раз в месяц"));
+  assert.equal((await w.press("m:close")).m, "deleteMessage"); w.bad = "deleteMessage"; assert.equal((await w.press("m:close")).m, "editMessageReplyMarkup");
+  assert.match((await w.msg({ text: "/menu" })).text, /Главное меню/);
+});
+test("my photos: arrows, delete with a question, back to the text menu", async () => {
+  const w = world({ id: 7 }); await w.photo("2026-12-01", { caption: "83 кг" }); await w.photo("2026-12-05"); await w.photo("2026-12-09");
+  const pic = a => [a.m, a.media.media, a.media.caption.split("\n")[1]];
+  let a = await w.press("p:see-last"); assert.deepEqual(pic(a), ["editMessageMedia", "f2026-12-09", "Фото 3 из 3"]); assert.ok(!texts(a).includes("▶️") && texts(a).includes("◀️"));
+  a = await w.press("p:see-prev:2026-12-09", 1); assert.equal(a.media.media, "f2026-12-05"); assert.equal(texts(a).length, 7);
+  a = await w.press("p:see-first:2026-12-05", 1); assert.match(a.media.caption, /^01\.12\.2026 · 83 кг/); assert.ok(!texts(a).includes("◀️"));
+  a = await w.press("p:ask:2026-12-05", 1); assert.equal(a.m, "editMessageCaption"); assert.equal(w.user().ph.n, 3);
+  a = await w.press("p:drop:2026-12-05", 1); assert.deepEqual(pic(a), ["editMessageMedia", "f2026-12-09", "Фото 2 из 2"]); assert.equal(w.user().ph.n, 2);
+  w.sent.length = 0; await w.press("p:menu", 1); assert.deepEqual(w.sent.map(s => s.m), ["sendMessage", "deleteMessage", "answerCallbackQuery"]);
+  await w.press("p:drop:2026-12-01", 1); w.sent.length = 0; await w.press("p:drop:2026-12-09", 1); assert.match(w.sent[0].text, /жду первое/);
+  await w.photo("2026-12-01"); w.bad = "editMessageMedia"; w.sent.length = 0; await w.press("p:see-last"); assert.match(w.sent[0].text, /не показал/);
 });

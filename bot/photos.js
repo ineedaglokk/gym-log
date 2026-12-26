@@ -21,6 +21,7 @@ export function photoAnswer(r, day, kg, today) {
     `• ${nextResult(today)} пришлю первое до/после. Для него нужно ещё хотя бы одно фото в другой день.`;
 }
 const btn = (text, data) => ({ text, callback_data: "p:" + data });
+export const HOME = { text: "« Главное меню", callback_data: "m:home" }, CLOSE = { text: "Закрыть", callback_data: "m:close" };
 
 export async function album(env, id, op, body) {
   const stub = env.ALBUM.get(env.ALBUM.idFromName(String(id)));
@@ -56,7 +57,7 @@ export async function onPhotoMessage(msg, u, env, today, localDay, say) {
     catch (e) { console.log("photo not saved", u.id, e); await say("Не смог сохранить фото. Пришли ещё раз чуть позже."); return true; }
     remember(u, r);
     if (r.skip) return true;
-    await say(photoAnswer(r, day, kg, today), { inline_keyboard: [[btn("Как это работает", "how"), btn("Удалить фото", "del:" + day)]] });
+    await say(photoAnswer(r, day, kg, today), { inline_keyboard: [[btn("Меню фото", "menu"), btn("Удалить фото", "del:" + day)]] });
     return true;
   }
   if (msg.document && /^image\//.test(msg.document.mime_type || "")) { await say("Пришли как фото, а не файлом, тогда сохраню."); return true; }
@@ -71,29 +72,50 @@ export async function onPhotoMessage(msg, u, env, today, localDay, say) {
   return false;
 }
 
+/* ---------- the screens: one message that changes. {text | photo + caption, kb}; toast — a short pop-up instead ---------- */
+const back = [btn("« Назад", "menu"), CLOSE];
 async function menu(u, env, note) {
-  const r = await album(env, u.id, "stats"), mode = photoMode(u);
+  const r = await album(env, u.id, "stats");
   remember(u, r);
-  const has = r.n ? `Фото: ${r.n}, первое ${dayText(r.first)}.` : "Твоих фото пока нет, жду первое.";
-  const when = { day: "Напоминаю каждый день.", month: "Напоминаю раз в месяц.", off: "Не напоминаю." }[mode];
-  const pick = (k, t) => btn((mode === k ? "✓ " : "") + t, "mode-" + k);
+  const has = r.n ? `Сохранено: ${r.n}, первое ${dayText(r.first)}.` : L.PHOTO_HOW + "\n\nТвоих фото пока нет, жду первое.";
   return {
-    text: (note ? note : L.PHOTO_HOW) + `\n\n${has}\n${when}`,
-    kb: { inline_keyboard: [[pick("day", "Каждый день"), pick("month", "Раз в месяц")], [pick("off", "Не напоминать")], ...(r.n > 1 ? [[btn("Собрать сейчас", "now")]] : [])] }
+    text: (note ? note + "\n\n" : "") + (r.n ? "📸 Фото прогресса\n\n" : "") + `${has}\n\nНовое фото просто отправь в этот чат. Кнопки нажимать не обязательно.`,
+    kb: { inline_keyboard: [...(r.n ? [[btn("Мои фото", "see-last")]] : []), ...(r.n > 1 ? [[btn("Собрать до/после и видео", "now")]] : []),
+      [...(r.n ? [btn("Как сниматься", "how")] : []), btn("Напоминания", "freq")], [HOME, CLOSE]] }
   };
 }
-/* the buttons: returns {text, kb} to put into the message, or null for unknown data */
+function freq(u) {
+  const mode = photoMode(u), pick = (k, t) => [btn((mode === k ? "✓ " : "") + t, "mode-" + k)];
+  return { text: "Как часто напоминать о фото?", kb: { inline_keyboard: [pick("day", "Каждый день"), pick("month", "Раз в месяц"), pick("off", "Не напоминать"), back] } };
+}
+/* one photo with arrows; Telegram shows it by its id, nothing is downloaded here */
+async function look(u, env, to, day) {
+  const r = await album(env, u.id, "look", { to, day });
+  if (!r.photo) return menu(u, env);
+  const p = r.photo, go = (t, k) => btn(t, `see-${k}:${p.day}`);
+  const arrows = [...(r.i > 1 ? [go("⏮", "first"), go("◀️", "prev")] : []), ...(r.i < r.n ? [go("▶️", "next"), go("⏭", "last")] : [])];
+  return { photo: p.fid, caption: `${dayText(p.day)}${p.kg ? ` · ${kgText(p.kg)} кг` : ""}\nФото ${r.i} из ${r.n}`,
+    kb: { inline_keyboard: [...(arrows.length ? [arrows] : []), [btn("Удалить это фото", "ask:" + p.day)], back] } };
+}
+/* the buttons; null for unknown data */
 export async function onPhotoButton(data, u, env) {
-  const m = /^p:(?:(now|how)|mode-(day|month|off)|del:(\d{4}-\d{2}-\d{2}))$/.exec(data);
+  const m = /^p:(menu|how|freq|now|see-last|mode-(day|month|off)|(see-(first|prev|next|last|at)|ask|drop|del):(\d{4}-\d{2}-\d{2}))$/.exec(data);
   if (!m) return null;
-  if (m[1] === "how") return menu(u, env);
-  if (m[1]) {
+  const [, all, mode, act, to, day] = m;
+  if (all === "menu") return menu(u, env);
+  if (all === "how") return { text: L.PHOTO_HOW, kb: { inline_keyboard: [back] } };
+  if (all === "freq") return freq(u);
+  if (all === "see-last") return look(u, env, "last", "");
+  if (all === "now") {
     const r = await album(env, u.id, "now", { chat: u.id });
     return menu(u, env, r.busy ? "Уже собираю, подожди немного." : r.few ? "Нужно хотя бы два фото за разные дни." : "Собираю, скоро пришлю.");
   }
-  if (m[2]) { u.ph = Object.assign(u.ph || {}, { mode: m[2] }); return menu(u, env); }
-  remember(u, await album(env, u.id, "remove", { day: m[3] }));
-  return { text: `Удалил фото за ${dayText(m[3])} из альбома. Из чата удали сам, если нужно.`, kb: undefined };
+  if (mode) { u.ph = Object.assign(u.ph || {}, { mode }); return freq(u); }
+  if (to) return look(u, env, to, day);
+  if (act === "ask") return { caption: `Удалить фото за ${dayText(day)}? Вернуть его в альбом можно будет, только прислав заново.`, kb: { inline_keyboard: [[btn("Да, удалить", "drop:" + day), btn("Нет", "see-at:" + day)]] } };
+  remember(u, await album(env, u.id, "remove", { day }));
+  if (act === "drop") return look(u, env, "at", day);   /* the nearest one takes its place */
+  return { text: `Удалил фото за ${dayText(day)} из альбома. Из чата удали сам, если нужно.`, kb: { inline_keyboard: [[btn("Меню фото", "menu"), CLOSE]] } };
 }
 
 /* what to ask today, or null. The last day of a month is for everyone: the results are made the next noon. */
@@ -104,11 +126,8 @@ export function photoAsk(u, day) {
   if (mode === "month" && !monthly) return null;
   return { kind: monthly && ph.n ? "phm" : "phd", lines: monthly && ph.n ? L.PHOTO_MONTH : L.PHOTO_DAY, intro: ph.hi || ph.n ? "" : L.PHOTO_HOW };
 }
-/* under every photo reminder: the explanation and how often to remind */
-export const askRows = u => {
-  const mode = photoMode(u), off = btn("Не напоминать", "mode-off"), day = btn("Напоминать каждый день", "mode-day");
-  return [[btn("Как это работает", "how")], mode === "off" ? [day] : mode === "day" ? [btn("Писать раз в месяц", "mode-month"), off] : [btn("Писать каждый день", "mode-day"), off]];
-};
+/* under every photo reminder: everything else is inside the menu */
+export const askRows = u => [[btn("Меню фото", "menu"), photoMode(u) === "off" ? btn("Напоминать", "freq") : btn("Не напоминать", "mode-off")]];
 
 /* the first of a month (or the next two days, if the bot was down): start building the results. True when the record changed. */
 export async function photoResults(u, day, hour, env) {

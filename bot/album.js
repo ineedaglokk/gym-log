@@ -105,7 +105,7 @@ export class Album {
 
   async fetch(req) {
     const b = await req.json(), op = new URL(req.url).pathname.slice(1);
-    if (!["add", "weigh", "remove", "stats", "month", "now"].includes(op)) return Response.json({ error: "unknown" }, { status: 404 });
+    if (!["add", "weigh", "remove", "stats", "look", "month", "now"].includes(op)) return Response.json({ error: "unknown" }, { status: 404 });
     return Response.json(await this[op](b));
   }
   /* one photo a day: a new one replaces it; of several sent together the first stays */
@@ -119,6 +119,13 @@ export class Album {
   remove({ day }) { this.sql.exec("DELETE FROM photos WHERE day = ?", day); return this.info(); }
   stats() { return { ...this.info(), busy: this.rows("SELECT COUNT(*) n FROM jobs")[0].n > 0 }; }
 
+  /* one photo to show: the first, the last, next to a day, or that day itself (if it is gone — the nearest) */
+  look({ to, day }) {
+    const one = (where, order, ...a) => this.rows(`SELECT day, fid, kg FROM photos ${where} ORDER BY day ${order} LIMIT 1`, ...a)[0];
+    const older = () => one("WHERE day < ?", "DESC", day), newer = eq => one(`WHERE day ${eq ? ">=" : ">"} ?`, "ASC", day);
+    const photo = { first: () => one("", "ASC"), last: () => one("", "DESC"), prev: older, next: () => newer(), at: () => newer(true) }[to]() || one("", to === "prev" ? "ASC" : "DESC");
+    return photo ? { photo, n: this.info().n, i: this.rows("SELECT COUNT(*) n FROM photos WHERE day <= ?", photo.day)[0].n } : { n: 0 };
+  }
   async month({ chat, day, note }) {
     const { first } = this.info();
     let n = 0;

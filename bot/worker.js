@@ -7,15 +7,18 @@
          until the next workout;
        * mode "days": on the program's days, if there was no workout yet that day;
        * Sunday evening: the week in a few lines, only when there was at least one workout.
+       * progress photos (photos.js): a reminder every day or once a month, joined to the message above if there
+         is one that day; on the first of a month the pictures and clips built by the album (album.js).
      Every message has answers: been already / tomorrow / leave me alone for a week. An answer edits the
      message instead of adding a new one.
    Phrases live in lines.js. Secrets: BOT_TOKEN. Storage: KV namespace bound as KV, one record per user:
      id, name, on, mode, hour, tz, days {weekday: workout}, next {w, then, ex, was, up}, lastW — last visit,
      wr {date: {n, up, ci}} — the last two weeks, visits [date] — marked in the chat, not yet in the app,
      step — the "away" step already sent, extra — "tomorrow", quiet — silent until that date,
-     last — day of the last message, dig — week already summed up, seen — phrases used lately. */
+     last — day of the last message, dig — week already summed up, seen — phrases used lately, ph — photos. */
 
 import * as L from "./lines.js";
+import { onPhotoMessage, onPhotoButton, photoAsk, photoResults, askRow } from "./photos.js";
 
 const APP_URL = "https://ineedaglokk.github.io/gym-log/";
 const APP_ORIGIN = "https://ineedaglokk.github.io";
@@ -90,9 +93,9 @@ function visitText(u, date, fresh) {
 }
 
 /* ---------- messages from users ---------- */
-const HELP = "Пишу редко: если тебя долго нет в зале, и по воскресеньям с итогом недели.\n\n" +
-  "Можешь написать мне:\n«был» — засчитаю тренировку без записи\n/week — что за неделю\n/fun — прикол\n\n" +
-  "Как часто писать — в приложении, вкладка «Программа».";
+const HELP = "О тренировках пишу редко: если тебя долго нет в зале, и по воскресеньям с итогом недели. О фото напоминаю каждый день, поменять можно в /photo.\n\n" +
+  "Можешь написать мне:\n«был» — засчитаю тренировку без записи\nфото — соберу до/после и видео, как ты меняешься\n/photo — фото и напоминания\n/week — что за неделю\n/fun — прикол\n\n" +
+  "Как часто писать о тренировках — в приложении, вкладка «Программа».";
 async function onUpdate(update, env) {
   if (update.callback_query) return onAnswer(update.callback_query, env);
   const msg = update.message;
@@ -102,7 +105,8 @@ async function onUpdate(update, env) {
   if (msg.from.first_name) u.name = msg.from.first_name;
   const say = (t, markup) => tg(env, "sendMessage", { chat_id: msg.chat.id, text: t, reply_markup: markup || openKb() });
   const today = localDay(u, Date.now());
-  if (low.startsWith("/start")) {
+  if (await onPhotoMessage(msg, u, env, today, localDay, say)) { /* answered there */ }
+  else if (low.startsWith("/start")) {
     await say(`Привет${u.name ? ", " + u.name : ""}! Я Шлёпа 😼\n\n` +
       "Веду твою табличку тренировок: вписываешь вес и повторы, я помню, что было в прошлый раз и что дальше по очереди.\n\n" + HELP);
   } else if (/^\/week\b/.test(low)) {
@@ -122,6 +126,13 @@ const OLD = { go: "open", better: "open", sick: "week", still: "week", work: "tm
 async function onAnswer(q, env) {
   const m = /^(a|n):([a-z]+):(\d{4}-\d{2}-\d{2})$/.exec(q.data || ""), id = q.from && q.from.id;
   await tg(env, "answerCallbackQuery", { callback_query_id: q.id });
+  if (id && /^p:/.test(q.data || "")) {
+    const u = Object.assign(await getUser(env, id), { id, started: true, blocked: false });
+    const a = await onPhotoButton(q.data, u, env);
+    if (a && q.message) await tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: a.text, reply_markup: a.kb });
+    if (a) await putUser(env, u);
+    return;
+  }
   if (!m || !id) return;
   const k = m[1] === "a" ? OLD[m[2]] : m[2], d = m[3];
   const u = Object.assign(await getUser(env, id), { id, started: true, blocked: false });
@@ -308,13 +319,28 @@ export function plan(u, now) {
   if (!step || step <= (u.step || 0) || gap > 60) return null;
   return { text: nudge(u, "aw" + step, L.AWAY[step], w, { g: daysWord(gap) }), kb: nudgeKb(day), patch: { step } };
 }
+/* the message of this moment: about training, about a photo, or both in one */
+export function compose(u, now) {
+  const day = localDay(u, now), hour = new Date(now - (u.tz || 0) * 60000).getUTCHours();
+  const p = u.on ? plan(u, now) : null;
+  const ask = u.last === day ? null : photoAsk(u, day);
+  if (!ask || (!p && hour !== (u.hour == null ? 18 : u.hour))) return p;
+  /* the Sunday summary comes later today: the photo goes with it */
+  if (!p && u.on && weekday(day) === 6 && hour < DIGEST_HOUR && u.dig !== weekOf(day) && digest(u, day)) return null;
+  const text = (ask.intro ? ask.intro + "\n\n" : "") + pickFor(u, ask.kind, ask.lines);
+  const patch = { ph: Object.assign({}, u.ph, { ask: day, hi: 1 }) };
+  return p ? { text: p.text + "\n\n" + text, kb: kb(...p.kb.inline_keyboard, askRow(u)), patch: { ...p.patch, ...patch } } : { text, kb: kb(askRow(u)), patch };
+}
 /* returns true when the user record changed */
 async function serveUser(env, u, now) {
-  if (!u.on || u.blocked || !u.id) return false;
-  const p = plan(u, now);
-  if (!p) return false;
+  if (u.blocked || !u.id) return false;
+  let changed = false;
+  try { changed = await photoResults(u, localDay(u, now), new Date(now - (u.tz || 0) * 60000).getUTCHours(), env); }
+  catch (e) { console.log("photo results failed", u.id, e); }   /* tried again in 15 minutes; the reminders go on */
+  const p = compose(u, now);
+  if (!p) return changed;
   const r = await tg(env, "sendMessage", { chat_id: u.id, text: p.text, reply_markup: p.kb });
-  if (!r.ok && r.error_code !== 403) return false;   /* Telegram hiccup: try again in 15 minutes */
+  if (!r.ok && r.error_code !== 403) return changed;   /* Telegram hiccup: try again in 15 minutes */
   if (!r.ok) u.blocked = true;   /* the user blocked the bot or never started it */
   Object.assign(u, p.patch, { last: localDay(u, now) });
   return true;

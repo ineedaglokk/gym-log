@@ -5,12 +5,15 @@ Search here by keywords (grep); don't read the whole file.
 History before 2026-11-07: git log and README / ОПИСАНИЕ.md "Последние обновления".
 
 ## Open issues
+- 2026-12-26: progress photos: not checked in a real Telegram, and the free plan's CPU limit for a Durable Object (30 s per call by the docs) not checked on the live account; one step of 15 photos takes ~0.3 s locally.
 - 2026-12-24: v2 of the mini app and the bot was checked on made-up data with a fake Telegram cloud, not yet inside a real Telegram on a phone and not on the live KV.
 
 ## Risks & gotchas
 - After editing any js/css of the mini app run `node tools/stamp.js` (rewrites `?v=` in index.html; `tests/stamp.test.js` fails if forgotten), or Telegram serves the cached file.
 - Telegram CloudStorage: 4096 chars per value (app stops at 4000), 1024 keys per user.
 - Bot KV on the Cloudflare free tier: ~1000 writes/day caps active bot users at a few hundred.
+- After the first deploy with the Durable Object `Album`, a plain `git revert` of the photo feature will not deploy: Cloudflare refuses a script that no longer exports a class with live objects. Keep the class exported, or add a `deleted_classes` migration (that erases everyone's albums).
+- Photo ids work only with this bot's token: a new bot = the albums are lost. Whether a photo survives after the person deletes the chat is unknown; a lost one is skipped.
 - Mini app scripts are classic scripts in one global scope: load order in index.html matters (journey → data → store → …), and names must be unique across `js/*.js`.
 - `pushing` in `js/store.js` must be set before its async body can finish: an empty queue once left it stuck and no later write reached the cloud (caught before release, covered by `tests/store.test.js`).
 - A day may hold more sets than the program asks for now: `exRow` shows a cell for each recorded set, otherwise re-saving the day would cut them.
@@ -22,6 +25,7 @@ History before 2026-11-07: git log and README / ОПИСАНИЕ.md "После�
 - Superset links are stored as the next exercise's id (`ln`); saveProg drops links whose pair is no longer adjacent, replaceEx re-points them to a new id.
 
 ## Done
+- 2026-12-26 — progress photos in the bot: photo in the chat → `Album` Durable Object keeps its `file_id`; optional weight; daily / monthly reminder joined to the training one; on the 1st at 12:00 before/after, every 3/6/12 months also an H.264 clip built in the worker by our own wasm (stb + minih264, no npm packages) — bot/photos.js, album.js, mp4.js, media/, tests/photos.test.mjs. Not deployed.
 - 2026-12-24 — mini app v2 + quiet bot (branch `shlyopa-v2`): the look of the live version (every restyle was rejected and rolled back), workout queue instead of weekdays, «был в зале» check-in (`ci`), extra exercise for today (`ad`), failed cloud writes queued on the phone and merged, `app.js` split into `js/*`; bot writes only after 3/7/14/30 days away (or on program days) + Sunday summary, answers edit the message, no auto jokes and post-workout reports.
 - 2026-11-11 — FORMA (`forma/`): separate fitness web app, first full version — onboarding with calorie targets, Today (rings, week strip, trackers, timeline), gym (templates, program editor, workout log on shared progress.js, library, exercise card), food diary (321 foods + Open Food Facts search), 48 recipes, month calendar, stats with weekly conclusions, profile, backup/restore, PDF/text report, assistants' chat + Cloudflare Worker code (not deployed). 69 tests. Details: `forma/CLAUDE.md`.
 - 2026-11-11 — FORMA accounts: nickname + password typed once per device, journal kept in the account and synced between devices (offline-first, `js/core/sync.js`), server on Cloudflare D1 (`forma/server`, local stand-in `server/dev.js`); assistants now use the same sign-in instead of access codes. Not deployed.

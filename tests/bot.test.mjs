@@ -5,7 +5,7 @@ import worker, { plan, tick } from "../bot/worker.js";
 
 const TOKEN = "1:test";
 const at = (d, h) => Date.parse(d + "T" + String(h).padStart(2, "0") + ":05:00Z");
-const base = o => Object.assign({ id: 7, on: true, hour: 18, tz: 0, next: { w: "Низ", ex: "Присед", was: "80×8", up: "85 кг" } }, o);
+const base = o => Object.assign({ id: 7, on: true, hour: 18, tz: 0, ph: { mode: "off" }, next: { w: "Низ", ex: "Присед", was: "80×8", up: "85 кг" } }, o);
 function world(user) {
   const kv = new Map(user ? [["user:7", JSON.stringify(user)]] : []), sent = [];
   let puts = 0;

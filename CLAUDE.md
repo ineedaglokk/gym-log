@@ -30,6 +30,7 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 - `img/` — 277 exercise photos `<Name>_0.jpg` (Free Exercise DB).
 - `bot/worker.js` — routes `/tg` (webhook, secret = sha256("shlepa-hook:"+token)[:48]), `/sync`, `/workout` (both verify Telegram initData HMAC, max age 7 days), `scheduled` → `tick()`.
 - `bot/lines.js` — bot phrases (AWAY, PLAN, TOMORROW, FUN); safe to extend.
+- `bot/index.js` — what the worker runs; `bot/photos.js` — progress photos in the chat (reminders, weight, `/photo`); `bot/album.js` — Durable Object `Album`, one per person: photo `file_id`s, before/after, clips; `bot/mp4.js`; `bot/media.wasm` built from `bot/media/` (`build.sh`, not run on deploy).
 - `docs/analysis-2026-11.md` — progress-logic flaws, competitors, science, planned design (progress v2, drop sets, supersets).
 - `docs/PROJECT_AUDIT.md`, `docs/FEATURE_GAP_ANALYSIS.md`, `docs/IMPROVEMENT_ROADMAP.md` — audit of 2026-11-10: data-loss paths, gap vs ONLYFITS reference, P0–P3 plan (nothing implemented yet).
 - `forma/` — FORMA, a separate full fitness web app (workouts + food + recipes + stats + assistants). Own `forma/CLAUDE.md`: read it before touching anything there. It copies `cat.js`, `progress.js`, `img/` (keep copies in sync). `node --test` in the root also runs its tests.
@@ -39,6 +40,7 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 - CloudStorage keys: `program` (user program; exercise options at [11] `{l,d,p}` = superset link, drops, replaced exercise), `remind` (bot settings, `v:2`), `gone` (exercises that left the program, packed, for their cards), `w_YYYY-MM-DD` (one workout: `{date,bw,wk,ex:{<exId>:{w,r,wu,dr,nt}},sk,sb,xd,ss,ad,ci}`; `ad` = extra exercises that day, `ci` = was in the gym without sets). App refuses values >4000 chars.
 - localStorage: `tg-gym-log-v1`, `tg-gym-prog-v1`, `tg-gym-remind-sync`, `tg-gym-owner`, `tg-gym-pending-<uid>` (writes the cloud has not taken), `tg-gym-before-v2-<uid>` (one-time snapshot).
 - Bot KV: `user:<telegramId>` → settings, `mode` rare/days, `next`, `lastW`, `wr` (two weeks), `visits` (marked in the chat, not yet in the app); fields listed at the top of `bot/worker.js`.
+- Photos stay in Telegram; `Album` keeps `photos(day, fid, w, h, kg)` + temporary `jobs`, `frames`. KV `user.ph` = `{mode day|month|off, n, first, last, ask, res, hi}`.
 - Bot only receives reminder settings and today's best-set comparison, never the full journal.
 
 ## Project rules
@@ -53,6 +55,7 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 - Owner, 2026-12-24: keep it MINIMAL — a set table instead of Excel plus clear reports, no heap of features. No home screen, levels, rewards.
 - Bot writes rarely: days away (3/7/14/30) and a Sunday summary; no auto jokes, no post-workout reports (they annoyed the owner).
 - Rejected by the user (2026-11-07), don't re-propose: rest timer, one-tap sets, live record toast, home-screen shortcut, workout summary/stories, plate calculator.
+- Owner, 2026-12-26: progress photos — sent right in the chat, daily reminder ON by default (once a month / off by button), weight optional and not from the journal; on the 1st before/after for the month, every 3/6/12 months also a clip.
 - Bot messages stay short (head + ≤3 highlights + next time); details live in the app.
 - No server for the app — CloudStorage keeps each user's data in their own Telegram account, free hosting on Pages.
 - Bot on Cloudflare Workers free tier, not Railway — cron + KV for free.
@@ -60,6 +63,7 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 ## Current status
 - Live since 2026-12-24: v2 of the mini app + bot (new storage with a pending queue, workout queue, check-in, extra exercise, quiet bot) in the OLD look; FORMA at /gym-log/forma/ (status in `forma/CLAUDE.md`).
 - Tested with `node --test` and a fake Telegram cloud on made-up old records. Backups (local only): `backups/2026-12-24-before-v2/` (previous live version), `backups/2026-12-24-v2-look/` (rejected look).
-- Next step: owner checks it on a real phone. Rollback: `git revert` of the v2 commit and push.
+- 2026-12-26: progress photos written and tested locally (real workerd + fake Telegram), NOT committed or deployed: waits for the owner's go. After the deploy: send 2+ photos (an old one can be forwarded), `/photo` → «Собрать сейчас».
+- Next step: owner checks v2 on a real phone. Rollback: `git revert` of the v2 commit and push.
 - Not committed on purpose: audit docs in `docs/` (public repo), `AGENTS.md`, `ОПИСАНИЕ.md`, `.impeccable/`.
 - Open issues: see DEVLOG; KV free tier caps bot users.

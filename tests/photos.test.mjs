@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker, { compose, tick } from "../bot/worker.js";
 import { Album, useMedia, periods, perPhoto, beats, thin, caption, videoWidth, encode } from "../bot/album.js";
-import { parseKg, photoAsk } from "../bot/photos.js";
+import { parseKg, photoAsk, photoAnswer, nextResult } from "../bot/photos.js";
 import { NEWS } from "../bot/lines.js";
 
 const TOKEN = "1:test", at = (d, h) => Date.parse(d + "T" + String(h).padStart(2, "0") + ":05:00Z");
@@ -73,7 +73,7 @@ test("pace, thinning, width, caption", () => {
 });
 test("a photo: saved, weight by a number, replaced, several at once, deleted", async () => {
   const w = world({ id: 7, on: true });
-  assert.match((await w.photo()).text, /твоё «до».*82,5/);
+  assert.match((await w.photo()).text, /твоё «до»[\s\S]*82,5[\s\S]*первое до\/после/);
   assert.match((await w.msg({ text: "82,5" })).text, /Записал 82,5 кг/);
   assert.match((await w.photo()).text, /Заменил/);
   await w.photo("2026-05-01", { media_group_id: "g", caption: "90 кг" });
@@ -138,6 +138,11 @@ test("the message to everyone: once, by day, instead of that day's reminder, «�
     await tick(w.env, at("2026-12-28", 12)); assert.equal(w.sent.length, 1);
   }
   const n = world(); await n.msg({ text: "/start" }); assert.equal(n.user().news, NEWS.id);
+});
+test("the answer to a photo says what is next and when", () => {
+  assert.deepEqual(["2026-12-26", "2026-01-31", "2026-11-01"].map(nextResult), ["1 января", "1 февраля", "1 декабря"]);
+  const a = photoAnswer({ n: 1 }, "2026-12-26", 82.5, "2026-12-26"); assert.match(a, /82,5 кг записал/); assert.doesNotMatch(a, /напиши числом/);
+  assert.match(photoAnswer({ n: 5 }, "2026-12-26", null, "2026-12-26"), /^Есть, фото №5\. До\/после пришлю 1 января\.$/);
 });
 test("/photo and the button explain how", async () => {
   const w = world({ id: 7 });

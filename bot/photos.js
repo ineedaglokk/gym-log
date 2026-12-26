@@ -8,6 +8,18 @@ import { dayText, kgText } from "./album.js";
 const DAY_MS = 864e5;
 const RESULT_HOUR = 12;
 const nextDay = d => new Date(Date.parse(d) + DAY_MS).toISOString().slice(0, 10);
+const MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+/* the day of the next results: «1 января» */
+export const nextResult = day => "1 " + MONTHS[Number(day.slice(5, 7)) % 12];
+/* the answer to a photo: that it is saved, what to do next, when to expect the result */
+export function photoAnswer(r, day, kg, today) {
+  const saved = kg ? ` Вес ${kgText(kg)} кг записал.` : "", ask = "Вес, если хочешь, напиши числом, например 82,5.";
+  if (r.replaced) return `Заменил фото за ${dayText(day)}: в день храню одно, последнее.${saved}`;
+  if (r.n > 1) return `Есть, фото №${r.n}.${saved} До/после пришлю ${nextResult(today)}.` + (!kg && r.n <= 3 ? "\n\n" + ask : "");
+  return `Есть, это твоё «до».${saved}\n\nЧто дальше:\n` + (kg ? "" : `• ${ask}\n`) +
+    "• Следующие фото снимай так же: то же место, та же поза, в полный рост.\n" +
+    `• ${nextResult(today)} пришлю первое до/после. Для него нужно ещё хотя бы одно фото в другой день.`;
+}
 const btn = (text, data) => ({ text, callback_data: "p:" + data });
 
 export async function album(env, id, op, body) {
@@ -44,8 +56,7 @@ export async function onPhotoMessage(msg, u, env, today, localDay, say) {
     catch (e) { console.log("photo not saved", u.id, e); await say("Не смог сохранить фото. Пришли ещё раз чуть позже."); return true; }
     remember(u, r);
     if (r.skip) return true;
-    const head = r.replaced ? `Заменил фото за ${dayText(day)}.` : r.n === 1 ? "Есть, это твоё «до»." : `Есть, фото №${r.n}.`;
-    await say(head + (kg ? ` Вес ${kgText(kg)} кг.` : r.n <= 3 && !r.replaced ? " Вес, если хочешь, напиши числом: 82,5" : ""), { inline_keyboard: [[btn("Удалить", "del:" + day)]] });
+    await say(photoAnswer(r, day, kg, today), { inline_keyboard: [[btn("Как это работает", "how"), btn("Удалить фото", "del:" + day)]] });
     return true;
   }
   if (msg.document && /^image\//.test(msg.document.mime_type || "")) { await say("Пришли как фото, а не файлом, тогда сохраню."); return true; }

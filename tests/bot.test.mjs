@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import worker, { plan, tick } from "../bot/worker.js";
+import { NEWS } from "../bot/lines.js";
 
 const TOKEN = "1:test";
 const at = (d, h) => Date.parse(d + "T" + String(h).padStart(2, "0") + ":05:00Z");
-const base = o => Object.assign({ id: 7, on: true, hour: 18, tz: 0, ph: { mode: "off" }, next: { w: "Низ", ex: "Присед", was: "80×8", up: "85 кг" } }, o);
+const base = o => Object.assign({ id: 7, on: true, hour: 18, tz: 0, ph: { mode: "off" }, news: NEWS.id, next: { w: "Низ", ex: "Присед", was: "80×8", up: "85 кг" } }, o);
 function world(user) {
   const kv = new Map(user ? [["user:7", JSON.stringify(user)]] : []), sent = [];
   let puts = 0;
@@ -58,12 +59,12 @@ test("Sunday summary: only with visits, three lines at most, once", async () => 
   assert.match(w.sent[0].body.text, /^Неделя: 2 тренировки\.\n\nПрибавил:\n🏆 d — 60×10\n• a — 60×10\n• b — 60×10\n\nДальше/);
 });
 test("a record of the previous version works and keeps its settings", async () => {
-  const w = world({ id: 7, on: true, fun: true, hour: 9, tz: -180, days: { 0: "Верх" }, lastW: "2026-12-20", mood: { k: "go", d: "2026-12-20" }, extra: { d: "2026-12-24", w: "Верх" }, rep: { date: "2026-12-20", due: 1, n: 3 }, funAt: 1, seen: { rm: [1] } });
+  const w = world({ id: 7, news: NEWS.id, on: true, fun: true, hour: 9, tz: -180, days: { 0: "Верх" }, lastW: "2026-12-20", mood: { k: "go", d: "2026-12-20" }, extra: { d: "2026-12-24", w: "Верх" }, rep: { date: "2026-12-20", due: 1, n: 3 }, funAt: 1, seen: { rm: [1] } });
   await tick(w.env, at("2026-12-24", 6));
   assert.equal(w.sent.length, 1);
   const u = w.user();
   assert.deepEqual([u.on, u.hour, u.tz, u.days[0], u.funAt, u.rep, u.mood], [true, 9, -180, "Верх", undefined, undefined, undefined]);
-  const off = world({ id: 7, on: false, hour: 9, lastW: "2026-12-01" });
+  const off = world({ id: 7, news: NEWS.id, on: false, hour: 9, lastW: "2026-12-01" });
   await tick(off.env, at("2026-12-24", 9));assert.equal(off.sent.length, 0);
 });
 test("«Уже был» edits the message, reaches the app once, can be undone", async () => {

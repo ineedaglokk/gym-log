@@ -5,7 +5,7 @@ Search here by keywords (grep); don't read the whole file.
 History before 2026-11-07: git log and README / ОПИСАНИЕ.md "Последние обновления".
 
 ## Open issues
-- 2026-12-26: progress photos: not checked in a real Telegram, and the free plan's CPU limit for a Durable Object (30 s per call by the docs) not checked on the live account; one step of 15 photos takes ~0.3 s locally.
+- 2026-12-26: progress photos are deployed but not checked in a real Telegram, and the free plan's CPU limit for a Durable Object (30 s per call by the docs) not checked on the live account; one step of 15 photos takes ~0.3 s locally.
 - 2026-12-24: v2 of the mini app and the bot was checked on made-up data with a fake Telegram cloud, not yet inside a real Telegram on a phone and not on the live KV.
 
 ## Risks & gotchas
@@ -25,7 +25,7 @@ History before 2026-11-07: git log and README / ОПИСАНИЕ.md "После�
 - Superset links are stored as the next exercise's id (`ln`); saveProg drops links whose pair is no longer adjacent, replaceEx re-points them to a new id.
 
 ## Done
-- 2026-12-26 — progress photos in the bot: photo in the chat → `Album` Durable Object keeps its `file_id`; optional weight; daily / monthly reminder joined to the training one; on the 1st at 12:00 before/after, every 3/6/12 months also an H.264 clip built in the worker by our own wasm (stb + minih264, no npm packages) — bot/photos.js, album.js, mp4.js, media/, tests/photos.test.mjs. Not deployed.
+- 2026-12-26 — progress photos in the bot: photo in the chat → `Album` Durable Object keeps its `file_id`; optional weight; daily / monthly reminder joined to the training one; on the 1st at 12:00 before/after, every 3/6/12 months also an H.264 clip built in the worker by our own wasm (stb + minih264, no npm packages) — bot/photos.js, album.js, mp4.js, media/, tests/photos.test.mjs. Deployed 2026-12-26.
 - 2026-12-24 — mini app v2 + quiet bot (branch `shlyopa-v2`): the look of the live version (every restyle was rejected and rolled back), workout queue instead of weekdays, «был в зале» check-in (`ci`), extra exercise for today (`ad`), failed cloud writes queued on the phone and merged, `app.js` split into `js/*`; bot writes only after 3/7/14/30 days away (or on program days) + Sunday summary, answers edit the message, no auto jokes and post-workout reports.
 - 2026-11-11 — FORMA (`forma/`): separate fitness web app, first full version — onboarding with calorie targets, Today (rings, week strip, trackers, timeline), gym (templates, program editor, workout log on shared progress.js, library, exercise card), food diary (321 foods + Open Food Facts search), 48 recipes, month calendar, stats with weekly conclusions, profile, backup/restore, PDF/text report, assistants' chat + Cloudflare Worker code (not deployed). 69 tests. Details: `forma/CLAUDE.md`.
 - 2026-11-11 — FORMA accounts: nickname + password typed once per device, journal kept in the account and synced between devices (offline-first, `js/core/sync.js`), server on Cloudflare D1 (`forma/server`, local stand-in `server/dev.js`); assistants now use the same sign-in instead of access codes. Not deployed.

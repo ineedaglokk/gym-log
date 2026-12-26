@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import worker, { compose, tick } from "../bot/worker.js";
 import { Album, useMedia, periods, perPhoto, beats, thin, caption, videoWidth, encode } from "../bot/album.js";
 import { parseKg, photoAsk } from "../bot/photos.js";
+import { NEWS } from "../bot/lines.js";
 
 const TOKEN = "1:test", at = (d, h) => Date.parse(d + "T" + String(h).padStart(2, "0") + ":05:00Z");
 useMedia(new WebAssembly.Module(fs.readFileSync(new URL("../bot/media.wasm", import.meta.url))));
@@ -16,7 +17,7 @@ const lib = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(new 
 lib._initialize(); lib.canvas(96, 128);
 const JPG = (() => { const n = lib.jpeg(80); return new Uint8Array(lib.memory.buffer, lib.out_ptr(), n).slice(); })();
 function world(user) {
-  const kv = new Map(user ? [["user:7", JSON.stringify(user)]] : []), sent = [], objects = new Map(), gone = new Set();
+  const kv = new Map(user ? [["user:7", JSON.stringify({ news: NEWS.id, ...user })]] : []), sent = [], objects = new Map(), gone = new Set();
   const env = { BOT_TOKEN: TOKEN, KV: { get: async k => (kv.has(k) ? JSON.parse(kv.get(k)) : null), put: async (k, v) => { kv.set(k, v); },
     list: async () => ({ keys: [...kv.keys()].map(name => ({ name })), list_complete: true }) } };
   const w = { env, sent, gone, fail: 0, alarm: null, user: () => JSON.parse(kv.get("user:7")) };
@@ -91,7 +92,8 @@ test("reminders: daily by default, the last day of a month, off, none after a ph
     for (let i = 0; i < n; i++) { const d = new Date(Date.parse(from) + i * 864e5).toISOString().slice(0, 10), k = w.sent.length; for (let h = 0; h < 24; h++) await tick(w.env, at(d, h)); assert.ok(w.sent.length - k <= 1); if (w.sent.length > k) out.push(d.slice(5)); }
     return { out, sent: w.sent }; };
   const d = await days({ started: true }, "2026-12-28", 5);
-  assert.equal(d.out.length, 5); assert.match(d.sent[0].text, /^Новое/); assert.doesNotMatch(d.sent[1].text, /Новое/);
+  assert.equal(d.out.length, 5); assert.match(d.sent[0].text, /^📸 Фото прогресса/); assert.doesNotMatch(d.sent[1].text, /прогресса/);
+  for (const s of d.sent) { assert.match(s.text, /Отправь его прямо сюда, я жду\.$/); assert.deepEqual(s.reply_markup.inline_keyboard.flat().map(b => b.text), ["Как это работает", "Писать раз в месяц", "Не напоминать"]); }
   assert.deepEqual((await days({ ph: { mode: "month", n: 1, first: "2026-10-01", res: "2027-01" } }, "2026-12-28", 10)).out, ["12-31"]);
   assert.deepEqual((await days({ ph: { mode: "off" } }, "2026-12-28", 5)).out, []);
   assert.deepEqual((await days({ on: false }, "2026-12-28", 5)).out, []);   /* «Молчать» in the app */
@@ -99,7 +101,7 @@ test("reminders: daily by default, the last day of a month, off, none after a ph
 });
 test("one message a day: joined to the training one and to the Sunday summary", () => {
   const u = { id: 7, on: true, hour: 18, tz: 0, lastW: "2026-12-20", next: { w: "Низ" }, ph: { hi: 1 } };
-  const m = compose(u, at("2026-12-23", 18)); assert.match(m.text, /Низ[\s\S]*\n\n\S/); assert.equal(m.kb.inline_keyboard.length, 4);
+  const m = compose(u, at("2026-12-23", 18)); assert.match(m.text, /Низ[\s\S]*\n\n\S/); assert.equal(m.kb.inline_keyboard.length, 5);
   const s = { ...u, lastW: "2026-12-26", wr: { "2026-12-26": { n: 3 } } };
   assert.equal(compose(s, at("2026-12-27", 18)), null); assert.match(compose(s, at("2026-12-27", 19)).text, /^Неделя: 1/);
 });
@@ -127,4 +129,18 @@ test("cannot be built: says so and stops", async () => {
 test("the clip starts with a key frame; an unreadable photo is left out", () => {
   const p = (day, jpg) => ({ day, jpg, w: 3, h: 4 }), r = encode([p("2026-01-01", JPG), p("2026-01-02", new Uint8Array(50)), p("2026-01-03", JPG)], 720, 27, () => 100);
   assert.deepEqual(r.frames.map(f => f.key), [true, false]); assert.ok(r.sps && r.pps);
+});
+test("the message to everyone: once, by day, instead of that day's reminder, «Молчать» included, not to newcomers", async () => {
+  for (const u of [{ on: true, hour: 18 }, { on: false }]) {
+    const w = world({ id: 7, tz: 0, news: undefined, ...u });
+    for (let h = 0; h < 24; h++) await tick(w.env, at("2026-12-26", h));
+    assert.deepEqual(w.sent.map(s => s.text), [NEWS.text]); assert.equal(w.user().news, NEWS.id); assert.equal(w.user().on, u.on);
+    await tick(w.env, at("2026-12-28", 12)); assert.equal(w.sent.length, 1);
+  }
+  const n = world(); await n.msg({ text: "/start" }); assert.equal(n.user().news, NEWS.id);
+});
+test("/photo and the button explain how", async () => {
+  const w = world({ id: 7 });
+  assert.match((await w.msg({ text: "/photo" })).text, /нажми скрепку[\s\S]*жду первое[\s\S]*каждый день/);
+  const a = await w.press("p:how"); assert.equal(a.m, "editMessageText"); assert.match(a.text, /нажми скрепку/);
 });

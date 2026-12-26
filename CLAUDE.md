@@ -29,7 +29,7 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 - `cat.js` — `window.CAT`: 11 muscle groups, equipment, 1045 exercises (fitpush.ru slugs, photo flag), `m` = old seto names → new ids.
 - `img/` — 277 exercise photos `<Name>_0.jpg` (Free Exercise DB).
 - `bot/worker.js` — routes `/tg` (webhook, secret = sha256("shlepa-hook:"+token)[:48]), `/sync`, `/workout` (both verify Telegram initData HMAC, max age 7 days), `scheduled` → `tick()`.
-- `bot/lines.js` — bot phrases (AWAY, PLAN, TOMORROW, FUN); safe to extend.
+- `bot/lines.js` — bot phrases; safe to extend. `NEWS` = one message to EVERYONE in the bot: a new `id` sends it again to all, only on the owner's explicit go.
 - `bot/index.js` — what the worker runs; `bot/photos.js` — progress photos in the chat (reminders, weight, `/photo`); `bot/album.js` — Durable Object `Album`, one per person: photo `file_id`s, before/after, clips; `bot/mp4.js`; `bot/media.wasm` built from `bot/media/` (`build.sh`, not run on deploy).
 - `docs/analysis-2026-11.md` — progress-logic flaws, competitors, science, planned design (progress v2, drop sets, supersets).
 - `docs/PROJECT_AUDIT.md`, `docs/FEATURE_GAP_ANALYSIS.md`, `docs/IMPROVEMENT_ROADMAP.md` — audit of 2026-11-10: data-loss paths, gap vs ONLYFITS reference, P0–P3 plan (nothing implemented yet).
@@ -63,7 +63,7 @@ Telegram Mini App: a full-body workout journal (sets, weights, reps, progress, y
 ## Current status
 - Live since 2026-12-24: v2 of the mini app + bot (new storage with a pending queue, workout queue, check-in, extra exercise, quiet bot) in the OLD look; FORMA at /gym-log/forma/ (status in `forma/CLAUDE.md`).
 - Tested with `node --test` and a fake Telegram cloud on made-up old records. Backups (local only): `backups/2026-12-24-before-v2/` (previous live version), `backups/2026-12-24-v2-look/` (rejected look).
-- 2026-12-26: progress photos written and tested locally (real workerd + fake Telegram), NOT committed or deployed: waits for the owner's go. After the deploy: send 2+ photos (an old one can be forwarded), `/photo` → «Собрать сейчас».
+- 2026-12-26: progress photos live (commit 91429b9), tested only with local workerd + fake Telegram. The owner checks on a phone: send 2+ photos (an old one can be forwarded), `/photo` → «Собрать сейчас».
 - Next step: owner checks v2 on a real phone. Rollback: `git revert` of the v2 commit and push.
 - Not committed on purpose: audit docs in `docs/` (public repo), `AGENTS.md`, `ОПИСАНИЕ.md`, `.impeccable/`.
 - Open issues: see DEVLOG; KV free tier caps bot users.

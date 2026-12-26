@@ -15,10 +15,11 @@
      id, name, on, mode, hour, tz, days {weekday: workout}, next {w, then, ex, was, up}, lastW — last visit,
      wr {date: {n, up, ci}} — the last two weeks, visits [date] — marked in the chat, not yet in the app,
      step — the "away" step already sent, extra — "tomorrow", quiet — silent until that date,
-     last — day of the last message, dig — week already summed up, seen — phrases used lately, ph — photos. */
+     last — day of the last message, dig — week already summed up, seen — phrases used lately, ph — photos,
+     news — the last message to everyone he got. */
 
 import * as L from "./lines.js";
-import { onPhotoMessage, onPhotoButton, photoAsk, photoResults, askRow } from "./photos.js";
+import { onPhotoMessage, onPhotoButton, photoAsk, photoResults, askRows } from "./photos.js";
 
 const APP_URL = "https://ineedaglokk.github.io/gym-log/";
 const APP_ORIGIN = "https://ineedaglokk.github.io";
@@ -94,14 +95,16 @@ function visitText(u, date, fresh) {
 
 /* ---------- messages from users ---------- */
 const HELP = "О тренировках пишу редко: если тебя долго нет в зале, и по воскресеньям с итогом недели. О фото напоминаю каждый день, поменять можно в /photo.\n\n" +
-  "Можешь написать мне:\n«был» — засчитаю тренировку без записи\nфото — соберу до/после и видео, как ты меняешься\n/photo — фото и напоминания\n/week — что за неделю\n/fun — прикол\n\n" +
+  "Можешь написать мне:\n«был» — засчитаю тренировку без записи\nфото — соберу до/после и видео, как ты меняешься\n/photo — как отправить фото и что к чему\n/week — что за неделю\n/fun — прикол\n\n" +
   "Как часто писать о тренировках — в приложении, вкладка «Программа».";
 async function onUpdate(update, env) {
   if (update.callback_query) return onAnswer(update.callback_query, env);
   const msg = update.message;
   if (!msg || !msg.chat || msg.chat.type !== "private" || !msg.from) return;
   const text = (msg.text || "").trim(), low = text.toLowerCase();
-  const u = Object.assign(await getUser(env, msg.from.id), { id: msg.from.id, started: true, blocked: false });
+  const known = await getUser(env, msg.from.id);
+  if (!known.id) known.news = L.NEWS.id;   /* a newcomer gets the explanation with the first reminder */
+  const u = Object.assign(known, { id: msg.from.id, started: true, blocked: false });
   if (msg.from.first_name) u.name = msg.from.first_name;
   const say = (t, markup) => tg(env, "sendMessage", { chat_id: msg.chat.id, text: t, reply_markup: markup || openKb() });
   const today = localDay(u, Date.now());
@@ -171,6 +174,7 @@ async function onSync(req, env) {
   const { body, user, err } = await signedBody(req, env);
   if (err) return err;
   const u = await getUser(env, user.id), before = JSON.stringify(u);
+  if (!u.id) u.news = L.NEWS.id;
   const days = {};
   if (body.days && typeof body.days === "object") {
     for (const [k, v] of Object.entries(body.days)) {
@@ -327,13 +331,25 @@ export function compose(u, now) {
   if (!ask || (!p && hour !== (u.hour == null ? 18 : u.hour))) return p;
   /* the Sunday summary comes later today: the photo goes with it */
   if (!p && u.on && weekday(day) === 6 && hour < DIGEST_HOUR && u.dig !== weekOf(day) && digest(u, day)) return null;
-  const text = (ask.intro ? ask.intro + "\n\n" : "") + pickFor(u, ask.kind, ask.lines);
+  const text = (ask.intro ? ask.intro + "\n\n" : "") + pickFor(u, ask.kind, ask.lines) + "\n\n" + L.PHOTO_SEND;
   const patch = { ph: Object.assign({}, u.ph, { ask: day, hi: 1 }) };
-  return p ? { text: p.text + "\n\n" + text, kb: kb(...p.kb.inline_keyboard, askRow(u)), patch: { ...p.patch, ...patch } } : { text, kb: kb(askRow(u)), patch };
+  return p ? { text: p.text + "\n\n" + text, kb: kb(...p.kb.inline_keyboard, ...askRows(u)), patch: { ...p.patch, ...patch } } : { text, kb: kb(...askRows(u)), patch };
+}
+/* the owner's message to everyone, once per person, by day; it takes the place of today's reminder.
+   Goes to those who chose «Молчать» too: it is one message, not a reminder. True when the record changed. */
+async function tellNews(env, u, now) {
+  const hour = new Date(now - (u.tz || 0) * 60000).getUTCHours(), day = localDay(u, now);
+  if (u.news === L.NEWS.id || hour < 9 || hour > 21) return false;
+  const r = await tg(env, "sendMessage", { chat_id: u.id, text: L.NEWS.text, reply_markup: kb(...askRows(u)) });
+  if (!r.ok && (!r.error_code || r.error_code === 429 || r.error_code >= 500)) return false;   /* try again in 15 minutes */
+  if (r.error_code === 403) u.blocked = true;
+  Object.assign(u, { news: L.NEWS.id, last: day, ph: Object.assign({}, u.ph, { ask: day, hi: 1 }) });
+  return true;
 }
 /* returns true when the user record changed */
 async function serveUser(env, u, now) {
   if (u.blocked || !u.id) return false;
+  if (await tellNews(env, u, now)) return true;
   let changed = false;
   try { changed = await photoResults(u, localDay(u, now), new Date(now - (u.tz || 0) * 60000).getUTCHours(), env); }
   catch (e) { console.log("photo results failed", u.id, e); }   /* tried again in 15 minutes; the reminders go on */
